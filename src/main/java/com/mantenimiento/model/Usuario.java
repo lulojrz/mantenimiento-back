@@ -1,0 +1,59 @@
+package com.mantenimiento.model;
+
+import com.mantenimiento.model.enums.RolUsuario;
+import jakarta.persistence.*;
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+import org.jspecify.annotations.Nullable;
+
+import java.time.LocalDateTime;
+
+@Entity
+@Table(name = "usuarios")
+@Getter
+@Setter
+@NoArgsConstructor
+@AllArgsConstructor
+public class Usuario {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false, length = 100)
+    private String nombre;
+
+    @Column(nullable = false, length = 100)
+    private String apellido;
+
+    @Column(length = 30)
+    private String telefono;
+
+    @Column(length = 150, unique = true, nullable = false)
+    private String email;
+
+    @Column(name = "password_hash", nullable = false)
+    private String passwordHash;
+
+    @Column(name = "alias_habitual", length = 100)
+    private String aliasHabitual;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "congregacion_id", nullable = false)
+    private Congregacion congregacion;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private RolUsuario rol = RolUsuario.solicitante;
+
+    @Column(nullable = false)
+    private Boolean activo = true;
+
+    @Column(name = "creado_en", insertable = false, updatable = false)
+    private LocalDateTime creadoEn;
+
+    public void setPassword(@Nullable String encode) {
+    }
+}
