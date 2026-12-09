@@ -39,7 +39,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // 1. Preflight CORS, rutas públicas (Login) y despacho de errores de Spring
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                        .requestMatchers("/api/auth/**", "/error","/api/usuarios/crear","/api/congregaciones","/api/gastos").permitAll()
+                        .requestMatchers("/api/auth/**", "/error","/api/usuarios/crear","/api/congregaciones").permitAll()
 
                         // 2. Gestión de Usuarios: Solo administrador del salón
                         .requestMatchers("/api/usuarios/**").hasRole("administrador_salon")
