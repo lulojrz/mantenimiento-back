@@ -39,10 +39,12 @@ import java.math.BigDecimal;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 @RestController
 @RequestMapping("/api/gastos")
@@ -134,25 +136,49 @@ public class GastoController {
                     "estados", List.of(), "meses", List.of()));
         }
 
-        List<Object[]> statusRows = gastoRepository.resumirPorEstado(visibleIds, fechaDesde, fechaHasta);
-        List<Map<String, Object>> estados = statusRows.stream().map(row -> Map.<String, Object>of(
-                "estado", row[0].toString(),
-                "cantidad", ((Number) row[1]).longValue(),
-                "monto", row[2]
-        )).toList();
-        long totalGastos = statusRows.stream().mapToLong(row -> ((Number) row[1]).longValue()).sum();
-        BigDecimal totalMonto = statusRows.stream()
-                .map(row -> (BigDecimal) row[2])
+        Map<String, AggregateStats> totalsByState = new LinkedHashMap<>();
+        Map<YearMonth, Map<String, AggregateStats>> monthlyByState = new TreeMap<>();
+        for (Object[] row : gastoRepository.resumirPorMesYEstado(visibleIds, fechaDesde, fechaHasta)) {
+            YearMonth month = YearMonth.of(((Number) row[0]).intValue(), ((Number) row[1]).intValue());
+            String state = row[2].toString();
+            long count = ((Number) row[3]).longValue();
+            BigDecimal amount = (BigDecimal) row[4];
+
+            totalsByState.computeIfAbsent(state, ignored -> new AggregateStats()).add(count, amount);
+            monthlyByState
+                    .computeIfAbsent(month, ignored -> new LinkedHashMap<>())
+                    .computeIfAbsent(state, ignored -> new AggregateStats())
+                    .add(count, amount);
+        }
+
+        List<Map<String, Object>> estados = java.util.Arrays.stream(EstadoGasto.values())
+                .map(state -> totalsByState.getOrDefault(state.name(), new AggregateStats()).toMap(state.name()))
+                .toList();
+        long totalGastos = totalsByState.values().stream().mapToLong(AggregateStats::getCount).sum();
+        BigDecimal totalMonto = totalsByState.values().stream()
+                .map(AggregateStats::getAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        List<Map<String, Object>> meses = gastoRepository.resumirPorMes(visibleIds, fechaDesde, fechaHasta)
-                .stream().map(row -> {
-                    YearMonth month = YearMonth.of(((Number) row[0]).intValue(), ((Number) row[1]).intValue());
+        List<Map<String, Object>> meses = monthlyByState.entrySet().stream()
+                .map(entry -> {
+                    List<Map<String, Object>> monthlyStates = java.util.Arrays.stream(EstadoGasto.values())
+                            .map(state -> entry.getValue()
+                                    .getOrDefault(state.name(), new AggregateStats())
+                                    .toMap(state.name()))
+                            .toList();
+                    long monthCount = monthlyStates.stream()
+                            .mapToLong(state -> ((Number) state.get("cantidad")).longValue())
+                            .sum();
+                    BigDecimal monthAmount = monthlyStates.stream()
+                            .map(state -> (BigDecimal) state.get("monto"))
+                            .reduce(BigDecimal.ZERO, BigDecimal::add);
                     return Map.<String, Object>of(
-                            "mes", month.toString(),
-                            "cantidad", ((Number) row[2]).longValue(),
-                            "monto", row[3]
+                            "mes", entry.getKey().toString(),
+                            "cantidad", monthCount,
+                            "monto", monthAmount,
+                            "estados", monthlyStates
                     );
-                }).toList();
+                })
+                .toList();
         return ResponseEntity.ok(Map.of(
                 "totalGastos", totalGastos,
                 "totalMonto", totalMonto,
@@ -474,5 +500,27 @@ public class GastoController {
                 .replaceAll("[^a-zA-Z0-9]", "")
                 .toLowerCase(java.util.Locale.ROOT);
         return normalizedName.equals("todaslascongregaciones");
+    }
+
+    private static class AggregateStats {
+        private long count;
+        private BigDecimal amount = BigDecimal.ZERO;
+
+        private void add(long count, BigDecimal amount) {
+            this.count += count;
+            this.amount = this.amount.add(amount);
+        }
+
+        private long getCount() {
+            return count;
+        }
+
+        private BigDecimal getAmount() {
+            return amount;
+        }
+
+        private Map<String, Object> toMap(String state) {
+            return Map.of("estado", state, "cantidad", count, "monto", amount);
+        }
     }
 }
