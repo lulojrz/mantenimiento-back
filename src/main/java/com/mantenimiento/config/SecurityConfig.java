@@ -45,6 +45,7 @@ public class SecurityConfig {
                         // 2. Gestión de Usuarios: Solo administrador del salón
                         .requestMatchers("/api/usuarios/**").hasRole("administrador_salon")
                         .requestMatchers(HttpMethod.POST, "/api/congregaciones").hasRole("administrador_salon")
+                        .requestMatchers("/api/notificaciones/**").authenticated()
 
                         // 3. Aprobar, Rechazar y Pagar gastos: Exclusivo de administrador_salon
                         .requestMatchers(HttpMethod.PATCH, "/api/gastos/*/aprobar", "/api/gastos/*/rechazar", "/api/gastos/*/pagar")

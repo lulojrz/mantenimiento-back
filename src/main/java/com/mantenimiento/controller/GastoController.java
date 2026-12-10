@@ -4,15 +4,24 @@ import com.mantenimiento.DTO.GastoDTO;
 import com.mantenimiento.Supabase.SupabaseStorageService;
 import com.mantenimiento.model.Congregacion;
 import com.mantenimiento.model.Gasto;
+import com.mantenimiento.model.GastoHistorial;
+import com.mantenimiento.model.Notificacion;
 import com.mantenimiento.model.Rubro;
 import com.mantenimiento.model.Usuario;
 import com.mantenimiento.model.enums.EstadoGasto;
 import com.mantenimiento.model.enums.TipoBeneficiario;
 import com.mantenimiento.repository.CongregacionRepository;
 import com.mantenimiento.repository.GastoRepository;
+import com.mantenimiento.repository.GastoHistorialRepository;
+import com.mantenimiento.repository.NotificacionRepository;
 import com.mantenimiento.repository.RubroRepository;
 import com.mantenimiento.repository.UsuarioRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -21,9 +30,12 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.client.RestClientException;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.math.BigDecimal;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -52,18 +64,34 @@ public class GastoController {
     @Autowired
     private SupabaseStorageService storageService;
 
+    @Autowired
+    private GastoHistorialRepository historialRepository;
+
+    @Autowired
+    private NotificacionRepository notificacionRepository;
+
     // 1. Obtener gastos con filtros opcionales y control de visibilidad según rol del JWT
     @GetMapping
-    public ResponseEntity<List<Gasto>> listarGastos(
+    public ResponseEntity<Page<Gasto>> listarGastos(
             @RequestParam(required = false) EstadoGasto estado,
             @RequestParam(required = false) Long rubroId,
             @RequestParam(required = false) Long congregacionId,
             @RequestParam(required = false) Long usuarioId,
+            @RequestParam(required = false) String q,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fechaDesde,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fechaHasta,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
             Authentication authentication) {
 
+        Pageable pageable = PageRequest.of(
+                Math.max(0, page),
+                Math.min(100, Math.max(1, size)),
+                Sort.by(Sort.Order.desc("fechaGasto"), Sort.Order.desc("id"))
+        );
         Usuario usuarioAutenticado = getAuthenticatedUser(authentication);
+        String query = q == null || q.isBlank() ? null : q.trim();
+        Long gastoId = query != null && query.matches("\\d{1,18}") ? Long.valueOf(query) : null;
         boolean esSolicitante = hasRole(authentication, "solicitante");
         boolean consultaSusGastos = usuarioId != null &&
                 usuarioId.equals(usuarioAutenticado.getId()) &&
@@ -71,39 +99,67 @@ public class GastoController {
         if (esSolicitante || consultaSusGastos) {
             Set<Long> congregacionesPermitidas = getOwnAndSharedCongregationIds(usuarioAutenticado);
             if (congregacionId != null && !congregacionesPermitidas.contains(congregacionId)) {
-                return ResponseEntity.ok(List.of());
+                return ResponseEntity.ok(Page.empty(pageable));
             }
-            List<Long> scope = congregacionId == null
-                    ? new ArrayList<>(congregacionesPermitidas)
-                    : List.of(congregacionId);
-            List<Gasto> gastosPropios = new ArrayList<>();
-            for (Long scopeCongregacionId : scope) {
-                gastosPropios.addAll(gastoRepository.buscarGastosFiltrados(
-                        estado, rubroId, scopeCongregacionId, usuarioAutenticado.getId(), fechaDesde, fechaHasta
-                ));
-            }
-            gastosPropios.sort(Comparator.comparing(Gasto::getFechaGasto, Comparator.reverseOrder())
-                    .thenComparing(Gasto::getId, Comparator.reverseOrder()));
-            return ResponseEntity.ok(gastosPropios);
+            List<Long> scope = congregacionId == null ? new ArrayList<>(congregacionesPermitidas) : List.of(congregacionId);
+            return ResponseEntity.ok(gastoRepository.buscarGastosFiltrados(
+                    estado, query, gastoId, rubroId, scope, usuarioAutenticado.getId(), fechaDesde, fechaHasta, pageable
+            ));
         }
 
         Set<Long> congregacionesVisibles = getVisibleCongregationIds(usuarioAutenticado, authentication);
         if (congregacionId != null && !congregacionesVisibles.contains(congregacionId)) {
-            return ResponseEntity.ok(List.of());
+            return ResponseEntity.ok(Page.empty(pageable));
         }
 
-        List<Long> scope = congregacionId == null
-                ? new ArrayList<>(congregacionesVisibles)
-                : List.of(congregacionId);
-        List<Gasto> gastos = new ArrayList<>();
-        for (Long scopeCongregacionId : scope) {
-            gastos.addAll(gastoRepository.buscarGastosFiltrados(
-                    estado, rubroId, scopeCongregacionId, usuarioId, fechaDesde, fechaHasta
-            ));
+        List<Long> scope = congregacionId == null ? new ArrayList<>(congregacionesVisibles) : List.of(congregacionId);
+        return ResponseEntity.ok(gastoRepository.buscarGastosFiltrados(
+                estado, query, gastoId, rubroId, scope, usuarioId, fechaDesde, fechaHasta, pageable
+        ));
+    }
+
+    @GetMapping("/estadisticas")
+    public ResponseEntity<?> obtenerEstadisticas(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fechaDesde,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fechaHasta,
+            Authentication authentication) {
+        if (hasRole(authentication, "solicitante")) {
+            return ResponseEntity.status(403).body(Map.of("mensaje", "No tienes permiso para consultar estas estadísticas."));
         }
-        gastos.sort(Comparator.comparing(Gasto::getFechaGasto, Comparator.reverseOrder())
-                .thenComparing(Gasto::getId, Comparator.reverseOrder()));
-        return ResponseEntity.ok(gastos);
+        Usuario user = getAuthenticatedUser(authentication);
+        Set<Long> visibleIds = hasRole(authentication, "solicitante")
+                ? getOwnAndSharedCongregationIds(user)
+                : getVisibleCongregationIds(user, authentication);
+        if (visibleIds.isEmpty()) {
+            return ResponseEntity.ok(Map.of("totalGastos", 0, "totalMonto", BigDecimal.ZERO,
+                    "estados", List.of(), "meses", List.of()));
+        }
+
+        List<Object[]> statusRows = gastoRepository.resumirPorEstado(visibleIds, fechaDesde, fechaHasta);
+        List<Map<String, Object>> estados = statusRows.stream().map(row -> Map.<String, Object>of(
+                "estado", row[0].toString(),
+                "cantidad", ((Number) row[1]).longValue(),
+                "monto", row[2]
+        )).toList();
+        long totalGastos = statusRows.stream().mapToLong(row -> ((Number) row[1]).longValue()).sum();
+        BigDecimal totalMonto = statusRows.stream()
+                .map(row -> (BigDecimal) row[2])
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        List<Map<String, Object>> meses = gastoRepository.resumirPorMes(visibleIds, fechaDesde, fechaHasta)
+                .stream().map(row -> {
+                    YearMonth month = YearMonth.of(((Number) row[0]).intValue(), ((Number) row[1]).intValue());
+                    return Map.<String, Object>of(
+                            "mes", month.toString(),
+                            "cantidad", ((Number) row[2]).longValue(),
+                            "monto", row[3]
+                    );
+                }).toList();
+        return ResponseEntity.ok(Map.of(
+                "totalGastos", totalGastos,
+                "totalMonto", totalMonto,
+                "estados", estados,
+                "meses", meses
+        ));
     }
 
 
@@ -147,6 +203,17 @@ public class GastoController {
                                 .body(Map.of("mensaje", "No se pudo obtener el comprobante desde Supabase"));
                     }
                 })
+                .orElse(ResponseEntity.notFound().build());
+    }
+
+    @GetMapping("/{id}/historial")
+    public ResponseEntity<?> obtenerHistorial(@PathVariable Long id, Authentication authentication) {
+        Usuario user = getAuthenticatedUser(authentication);
+        return gastoRepository.findByIdConDetalles(id)
+                .filter(gasto -> puedeVerGasto(gasto, user, authentication))
+                .<ResponseEntity<?>>map(gasto -> ResponseEntity.ok(
+                        historialRepository.findByGastoIdOrderByCreadoEnDescIdDesc(id)
+                ))
                 .orElse(ResponseEntity.notFound().build());
     }
 
@@ -204,6 +271,7 @@ public class GastoController {
 
     // 4. PANTALLA AUTORIZAR: Aprobar gasto usando JWT
     @PatchMapping("/{id}/aprobar")
+    @Transactional
     public ResponseEntity<?> aprobarGasto(@PathVariable Long id, Authentication authentication) {
         Long usuarioAutorizadorId = (Long) authentication.getCredentials();
         Usuario usuarioAutenticado = getAuthenticatedUser(authentication);
@@ -220,14 +288,18 @@ public class GastoController {
             Usuario autorizador = usuarioRepository.findById(usuarioAutorizadorId)
                     .orElseThrow(() -> new RuntimeException("Usuario autorizador no encontrado"));
 
+            EstadoGasto estadoAnterior = gasto.getEstado();
             gasto.setEstado(EstadoGasto.aprobado);
             gasto.setAutorizadoPorUsuario(autorizador);
-            return ResponseEntity.ok(gastoRepository.save(gasto));
+            Gasto actualizado = gastoRepository.save(gasto);
+            registrarCambioEstado(actualizado, autorizador, estadoAnterior, "aprobado", null);
+            return ResponseEntity.ok(actualizado);
         }).orElse(ResponseEntity.notFound().build());
     }
 
     // 5. PANTALLA AUTORIZAR: Rechazar gasto (con motivo y trazabilidad del JWT)
     @PatchMapping("/{id}/rechazar")
+    @Transactional
     public ResponseEntity<?> rechazarGasto(
             @PathVariable Long id,
             @RequestBody Map<String, String> body,
@@ -254,15 +326,19 @@ public class GastoController {
             Usuario rechazador = usuarioRepository.findById(usuarioRechazadorId)
                     .orElseThrow(() -> new RuntimeException("Usuario no encontrado"));
 
+            EstadoGasto estadoAnterior = gasto.getEstado();
             gasto.setEstado(EstadoGasto.rechazado);
             gasto.setMotivoRechazo(motivo.trim());
             gasto.setRechazadoPorUsuario(rechazador);
-            return ResponseEntity.ok(gastoRepository.save(gasto));
+            Gasto actualizado = gastoRepository.save(gasto);
+            registrarCambioEstado(actualizado, rechazador, estadoAnterior, "rechazado", motivo.trim());
+            return ResponseEntity.ok(actualizado);
         }).orElse(ResponseEntity.notFound().build());
     }
 
     // 6. PANTALLA PAGAR: Registrar pago realizado usando JWT (y recibo opcional en Supabase)
     @PatchMapping("/{id}/pagar")
+    @Transactional
     public ResponseEntity<?> registrarPago(
             @PathVariable Long id,
             @RequestParam(value = "archivoPago", required = false) MultipartFile archivoPago,
@@ -285,6 +361,7 @@ public class GastoController {
                 Usuario pagador = usuarioRepository.findById(usuarioPagadorId)
                         .orElseThrow(() -> new RuntimeException("Usuario pagador no encontrado"));
 
+                EstadoGasto estadoAnterior = gasto.getEstado();
                 if (archivoPago != null && !archivoPago.isEmpty()) {
                     String rutaPago = storageService.subirComprobante(archivoPago, "pagos");
                     gasto.setComprobantePagoPath(rutaPago);
@@ -296,12 +373,40 @@ public class GastoController {
                 gasto.setPagadoPorUsuario(pagador);
                 gasto.setFechaPago(LocalDateTime.now());
 
-                return ResponseEntity.ok(gastoRepository.save(gasto));
+                Gasto actualizado = gastoRepository.save(gasto);
+                registrarCambioEstado(actualizado, pagador, estadoAnterior, "pagado", null);
+                return ResponseEntity.ok(actualizado);
             } catch (Exception e) {
                 return ResponseEntity.internalServerError()
                         .body(Map.of("mensaje", "Error al registrar el pago: " + e.getMessage()));
             }
         }).orElse(ResponseEntity.notFound().build());
+    }
+
+    private void registrarCambioEstado(
+            Gasto gasto,
+            Usuario actor,
+            EstadoGasto estadoAnterior,
+            String estadoNuevo,
+            String motivo) {
+        GastoHistorial entry = new GastoHistorial();
+        entry.setGastoId(gasto.getId());
+        entry.setAccion(estadoNuevo);
+        entry.setEstadoAnterior(estadoAnterior.name());
+        entry.setEstadoNuevo(estadoNuevo);
+        entry.setActorId(actor.getId());
+        entry.setActorNombre(actor.getNombre() + " " + actor.getApellido());
+        entry.setMotivo(motivo);
+        historialRepository.save(entry);
+
+        if (gasto.getUsuario() != null && !gasto.getUsuario().getId().equals(actor.getId())) {
+            Notificacion notification = new Notificacion();
+            notification.setUsuarioId(gasto.getUsuario().getId());
+            notification.setGastoId(gasto.getId());
+            notification.setTitulo("Actualización de tu gasto");
+            notification.setMensaje("El gasto #" + gasto.getId() + " fue " + estadoNuevo + ".");
+            notificacionRepository.save(notification);
+        }
     }
 
     private Usuario getAuthenticatedUser(Authentication authentication) {

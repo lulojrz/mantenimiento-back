@@ -7,6 +7,9 @@ import com.mantenimiento.model.enums.RolUsuario;
 import com.mantenimiento.repository.CongregacionRepository;
 import com.mantenimiento.repository.UsuarioRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
@@ -28,8 +31,19 @@ public class UsuarioController {
 
 
     @GetMapping
-    public List<Usuario> listarTodos() {
-        return usuarioRepository.findAll();
+    public Page<Usuario> listarTodos(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) Boolean activo,
+            @RequestParam(required = false) String q) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(100, Math.max(1, size));
+        String search = q == null || q.isBlank() ? null : q.trim();
+        return usuarioRepository.buscarPaginado(
+                activo,
+                search,
+                PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "id"))
+        );
     }
 
     @GetMapping("/{id}")
