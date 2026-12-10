@@ -74,24 +74,13 @@ public interface GastoRepository extends JpaRepository<Gasto, Long> {
             Pageable pageable
     );
 
-    @Query("SELECT g.estado, COUNT(g), COALESCE(SUM(g.monto), 0) FROM Gasto g " +
-            "WHERE g.congregacion.id IN :congregacionIds " +
-            "AND (:fechaDesde IS NULL OR g.fechaGasto >= :fechaDesde) " +
-            "AND (:fechaHasta IS NULL OR g.fechaGasto <= :fechaHasta) " +
-            "GROUP BY g.estado")
-    List<Object[]> resumirPorEstado(
-            @Param("congregacionIds") Collection<Long> congregacionIds,
-            @Param("fechaDesde") LocalDate fechaDesde,
-            @Param("fechaHasta") LocalDate fechaHasta
-    );
-
-    @Query("SELECT FUNCTION('YEAR', g.fechaGasto), FUNCTION('MONTH', g.fechaGasto), COUNT(g), COALESCE(SUM(g.monto), 0) " +
+    @Query("SELECT FUNCTION('YEAR', g.fechaGasto), FUNCTION('MONTH', g.fechaGasto), g.estado, COUNT(g), COALESCE(SUM(g.monto), 0) " +
             "FROM Gasto g WHERE g.congregacion.id IN :congregacionIds " +
             "AND (:fechaDesde IS NULL OR g.fechaGasto >= :fechaDesde) " +
             "AND (:fechaHasta IS NULL OR g.fechaGasto <= :fechaHasta) " +
-            "GROUP BY FUNCTION('YEAR', g.fechaGasto), FUNCTION('MONTH', g.fechaGasto) " +
-            "ORDER BY FUNCTION('YEAR', g.fechaGasto), FUNCTION('MONTH', g.fechaGasto)")
-    List<Object[]> resumirPorMes(
+            "GROUP BY FUNCTION('YEAR', g.fechaGasto), FUNCTION('MONTH', g.fechaGasto), g.estado " +
+            "ORDER BY FUNCTION('YEAR', g.fechaGasto), FUNCTION('MONTH', g.fechaGasto), g.estado")
+    List<Object[]> resumirPorMesYEstado(
             @Param("congregacionIds") Collection<Long> congregacionIds,
             @Param("fechaDesde") LocalDate fechaDesde,
             @Param("fechaHasta") LocalDate fechaHasta
