@@ -1,5 +1,7 @@
 package com.mantenimiento.security;
 
+import com.mantenimiento.model.Usuario;
+import com.mantenimiento.repository.UsuarioRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -20,6 +22,9 @@ public class JwtRequestFilter extends OncePerRequestFilter {
 
     @Autowired
     private JwtUtil jwtUtil;
+
+    @Autowired
+    private UsuarioRepository usuarioRepository;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
@@ -44,21 +49,26 @@ public class JwtRequestFilter extends OncePerRequestFilter {
         // 2. Si obtuvimos el email y aún no hay sesión en el contexto de Spring
         if (email != null && SecurityContextHolder.getContext().getAuthentication() == null) {
             if (jwtUtil.validateToken(jwt, email)) {
-                String rol = jwtUtil.extractRol(jwt);
                 Long userId = jwtUtil.extractUserId(jwt);
+                String tokenRole = jwtUtil.extractRol(jwt);
+                Usuario user = userId == null ? null : usuarioRepository.findById(userId).orElse(null);
 
-                // Spring Security espera el prefijo "ROLE_" cuando usamos hasRole()
-                SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + rol);
+                if (user != null
+                        && Boolean.TRUE.equals(user.getActivo())
+                        && user.getEmail().equalsIgnoreCase(email)
+                        && user.getRol() != null
+                        && user.getRol().name().equals(tokenRole)) {
+                    // Use the current database role only after confirming the JWT role is still current.
+                    SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + user.getRol().name());
+                    UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
+                            user.getEmail(),
+                            user.getId(),
+                            Collections.singletonList(authority)
+                    );
 
-                // Guardamos el email como principal, el userId en credentials para recuperarlo fácil en los controllers
-                UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
-                        email,
-                        userId,
-                        Collections.singletonList(authority)
-                );
-
-                authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-                SecurityContextHolder.getContext().setAuthentication(authToken);
+                    authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                    SecurityContextHolder.getContext().setAuthentication(authToken);
+                }
             }
         }
 

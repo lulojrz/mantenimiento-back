@@ -20,11 +20,17 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.client.RestClientException;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @RestController
 @RequestMapping("/api/gastos")
@@ -57,17 +63,46 @@ public class GastoController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fechaHasta,
             Authentication authentication) {
 
-        Long usuarioAutenticadoId = (Long) authentication.getCredentials();
-        boolean esSolicitante = authentication.getAuthorities().stream()
-                .anyMatch(a -> a.getAuthority().equals("ROLE_solicitante"));
+        Usuario usuarioAutenticado = getAuthenticatedUser(authentication);
+        boolean esSolicitante = hasRole(authentication, "solicitante");
+        boolean consultaSusGastos = usuarioId != null &&
+                usuarioId.equals(usuarioAutenticado.getId()) &&
+                hasRole(authentication, "tesorero_congregacion");
+        if (esSolicitante || consultaSusGastos) {
+            Set<Long> congregacionesPermitidas = getOwnAndSharedCongregationIds(usuarioAutenticado);
+            if (congregacionId != null && !congregacionesPermitidas.contains(congregacionId)) {
+                return ResponseEntity.ok(List.of());
+            }
+            List<Long> scope = congregacionId == null
+                    ? new ArrayList<>(congregacionesPermitidas)
+                    : List.of(congregacionId);
+            List<Gasto> gastosPropios = new ArrayList<>();
+            for (Long scopeCongregacionId : scope) {
+                gastosPropios.addAll(gastoRepository.buscarGastosFiltrados(
+                        estado, rubroId, scopeCongregacionId, usuarioAutenticado.getId(), fechaDesde, fechaHasta
+                ));
+            }
+            gastosPropios.sort(Comparator.comparing(Gasto::getFechaGasto, Comparator.reverseOrder())
+                    .thenComparing(Gasto::getId, Comparator.reverseOrder()));
+            return ResponseEntity.ok(gastosPropios);
+        }
 
-        // Si es solicitante, forzamos su propio ID para que no pueda ver gastos de otros
-        Long filtroUsuarioId = esSolicitante ? usuarioAutenticadoId : usuarioId;
+        Set<Long> congregacionesVisibles = getVisibleCongregationIds(usuarioAutenticado, authentication);
+        if (congregacionId != null && !congregacionesVisibles.contains(congregacionId)) {
+            return ResponseEntity.ok(List.of());
+        }
 
-        List<Gasto> gastos = gastoRepository.buscarGastosFiltrados(
-                estado, rubroId, congregacionId, filtroUsuarioId, fechaDesde, fechaHasta
-        );
-
+        List<Long> scope = congregacionId == null
+                ? new ArrayList<>(congregacionesVisibles)
+                : List.of(congregacionId);
+        List<Gasto> gastos = new ArrayList<>();
+        for (Long scopeCongregacionId : scope) {
+            gastos.addAll(gastoRepository.buscarGastosFiltrados(
+                    estado, rubroId, scopeCongregacionId, usuarioId, fechaDesde, fechaHasta
+            ));
+        }
+        gastos.sort(Comparator.comparing(Gasto::getFechaGasto, Comparator.reverseOrder())
+                .thenComparing(Gasto::getId, Comparator.reverseOrder()));
         return ResponseEntity.ok(gastos);
     }
 
@@ -77,17 +112,40 @@ public class GastoController {
     // 2. Obtener detalle de un gasto por ID validando permisos del JWT
     @GetMapping("/{id}")
     public ResponseEntity<?> obtenerPorId(@PathVariable Long id, Authentication authentication) {
-        Long usuarioAutenticadoId = (Long) authentication.getCredentials();
-        boolean esSolicitante = authentication.getAuthorities().stream()
-                .anyMatch(a -> a.getAuthority().equals("ROLE_solicitante"));
+        Usuario usuarioAutenticado = getAuthenticatedUser(authentication);
 
         return gastoRepository.findByIdConDetalles(id)
                 .map(gasto -> {
-                    if (esSolicitante && (gasto.getUsuario() == null || !gasto.getUsuario().getId().equals(usuarioAutenticadoId))) {
-                        return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                                .body(Map.of("mensaje", "No tienes permisos para ver el detalle de este gasto"));
+                    if (!puedeVerGasto(gasto, usuarioAutenticado, authentication)) {
+                        return ResponseEntity.notFound().build();
                     }
                     return ResponseEntity.ok(gasto);
+                })
+                .orElse(ResponseEntity.notFound().build());
+    }
+
+    @GetMapping("/{id}/comprobante")
+    public ResponseEntity<?> obtenerEnlaceComprobante(@PathVariable Long id, Authentication authentication) {
+        Usuario usuarioAutenticado = getAuthenticatedUser(authentication);
+        return gastoRepository.findByIdConDetalles(id)
+                .map(gasto -> {
+                    if (!puedeVerGasto(gasto, usuarioAutenticado, authentication)) {
+                        return ResponseEntity.notFound().build();
+                    }
+                    if (gasto.getComprobantePath() == null || gasto.getComprobantePath().isBlank()) {
+                        return ResponseEntity.notFound().build();
+                    }
+                    try {
+                        return ResponseEntity.ok(Map.of(
+                                "signedUrl",
+                                storageService.generarUrlFirmada(gasto.getComprobantePath())
+                        ));
+                    } catch (IllegalArgumentException e) {
+                        return ResponseEntity.badRequest().body(Map.of("mensaje", e.getMessage()));
+                    } catch (RestClientException e) {
+                        return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                                .body(Map.of("mensaje", "No se pudo obtener el comprobante desde Supabase"));
+                    }
                 })
                 .orElse(ResponseEntity.notFound().build());
     }
@@ -99,34 +157,31 @@ public class GastoController {
             @RequestParam(value = "archivo", required = false) MultipartFile archivo,
             Authentication authentication) {
         try {
+            Usuario usuarioAutenticado = getAuthenticatedUser(authentication);
             Congregacion congregacion = congregacionRepository.findById(dto.getCongregacionId())
                     .orElseThrow(() -> new RuntimeException("Congregación no encontrada"));
+            if (!esCongregacionPermitidaParaSolicitar(congregacion, usuarioAutenticado)) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .body(Map.of("mensaje", "Solo puedes cargar gastos para tu congregación o Todas las congregaciones"));
+            }
             Rubro rubro = rubroRepository.findById(dto.getRubroId())
                     .orElseThrow(() -> new RuntimeException("Rubro no encontrado"));
 
             Gasto gasto = new Gasto();
             gasto.setTipoBeneficiario(dto.getTipoBeneficiario());
+            gasto.setUsuario(usuarioAutenticado);
 
             if (dto.getTipoBeneficiario() == TipoBeneficiario.usuario_interno) {
-                Long idToken = (authentication != null) ? (Long) authentication.getCredentials() : null;
-                Long idBeneficiario = (dto.getUsuarioId() != null) ? dto.getUsuarioId() : idToken;
-
-                if (idBeneficiario == null) {
-                    return ResponseEntity.badRequest()
-                            .body(Map.of("mensaje", "Debe indicar un usuario beneficiario o enviar un token válido"));
+                if (dto.getUsuarioId() != null && !dto.getUsuarioId().equals(usuarioAutenticado.getId())) {
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                            .body(Map.of("mensaje", "Solo puedes registrar gastos a tu nombre"));
                 }
-
-                Usuario usuario = usuarioRepository.findById(idBeneficiario)
-                        .orElseThrow(() -> new RuntimeException("Usuario no encontrado"));
-                gasto.setUsuario(usuario);
             }
 
-            // Si adjuntó un comprobante, lo subimos a Supabase y guardamos la URL resultante
+            // Si adjuntó un comprobante, guardamos su ruta para firmarla cuando un usuario autorizado la abra
             if (archivo != null && !archivo.isEmpty()) {
-                String urlComprobante = storageService.subirComprobante(archivo, "tickets");
-                gasto.setComprobantePath(urlComprobante);
-            } else {
-                gasto.setComprobantePath(dto.getComprobantePath());
+                String rutaComprobante = storageService.subirComprobante(archivo, "tickets");
+                gasto.setComprobantePath(rutaComprobante);
             }
 
             gasto.setProveedorExterno(dto.getProveedorExterno());
@@ -151,8 +206,12 @@ public class GastoController {
     @PatchMapping("/{id}/aprobar")
     public ResponseEntity<?> aprobarGasto(@PathVariable Long id, Authentication authentication) {
         Long usuarioAutorizadorId = (Long) authentication.getCredentials();
+        Usuario usuarioAutenticado = getAuthenticatedUser(authentication);
 
         return gastoRepository.findById(id).map(gasto -> {
+            if (!puedeVerGasto(gasto, usuarioAutenticado, authentication)) {
+                return ResponseEntity.notFound().build();
+            }
             if (gasto.getEstado() != EstadoGasto.pendiente) {
                 return ResponseEntity.badRequest()
                         .body(Map.of("mensaje", "Solo se pueden aprobar gastos en estado pendiente"));
@@ -181,8 +240,12 @@ public class GastoController {
         }
 
         Long usuarioRechazadorId = (Long) authentication.getCredentials();
+        Usuario usuarioAutenticado = getAuthenticatedUser(authentication);
 
         return gastoRepository.findById(id).map(gasto -> {
+            if (!puedeVerGasto(gasto, usuarioAutenticado, authentication)) {
+                return ResponseEntity.notFound().build();
+            }
             if (gasto.getEstado() != EstadoGasto.pendiente) {
                 return ResponseEntity.badRequest()
                         .body(Map.of("mensaje", "Solo se pueden rechazar gastos en estado pendiente"));
@@ -207,8 +270,12 @@ public class GastoController {
             Authentication authentication) {
 
         Long usuarioPagadorId = (Long) authentication.getCredentials();
+        Usuario usuarioAutenticado = getAuthenticatedUser(authentication);
 
         return gastoRepository.findById(id).map(gasto -> {
+            if (!puedeVerGasto(gasto, usuarioAutenticado, authentication)) {
+                return ResponseEntity.notFound().build();
+            }
             if (gasto.getEstado() != EstadoGasto.aprobado) {
                 return ResponseEntity.badRequest()
                         .body(Map.of("mensaje", "El gasto debe estar aprobado antes de registrar el pago"));
@@ -219,8 +286,8 @@ public class GastoController {
                         .orElseThrow(() -> new RuntimeException("Usuario pagador no encontrado"));
 
                 if (archivoPago != null && !archivoPago.isEmpty()) {
-                    String urlPago = storageService.subirComprobante(archivoPago, "pagos");
-                    gasto.setComprobantePagoPath(urlPago);
+                    String rutaPago = storageService.subirComprobante(archivoPago, "pagos");
+                    gasto.setComprobantePagoPath(rutaPago);
                 } else if (comprobantePagoPath != null && !comprobantePagoPath.isBlank()) {
                     gasto.setComprobantePagoPath(comprobantePagoPath);
                 }
@@ -235,5 +302,73 @@ public class GastoController {
                         .body(Map.of("mensaje", "Error al registrar el pago: " + e.getMessage()));
             }
         }).orElse(ResponseEntity.notFound().build());
+    }
+
+    private Usuario getAuthenticatedUser(Authentication authentication) {
+        Long userId = (Long) authentication.getCredentials();
+        return usuarioRepository.findById(userId)
+                .orElseThrow(() -> new IllegalStateException("No se encontró el usuario autenticado"));
+    }
+
+    private boolean hasRole(Authentication authentication, String role) {
+        return authentication.getAuthorities().stream()
+                .anyMatch(authority -> authority.getAuthority().equals("ROLE_" + role));
+    }
+
+    private Set<Long> getVisibleCongregationIds(Usuario user, Authentication authentication) {
+        Set<Long> congregationIds = new LinkedHashSet<>();
+        if (user.getCongregacion() != null && user.getCongregacion().getId() != null) {
+            congregationIds.add(user.getCongregacion().getId());
+        }
+
+        if (hasRole(authentication, "administrador_salon")) {
+            congregationIds.addAll(getSharedCongregationIds());
+        }
+        return congregationIds;
+    }
+
+    private Set<Long> getOwnAndSharedCongregationIds(Usuario user) {
+        Set<Long> congregationIds = new LinkedHashSet<>();
+        if (user.getCongregacion() != null && user.getCongregacion().getId() != null) {
+            congregationIds.add(user.getCongregacion().getId());
+        }
+        congregationIds.addAll(getSharedCongregationIds());
+        return congregationIds;
+    }
+
+    private Set<Long> getSharedCongregationIds() {
+        Set<Long> congregationIds = new LinkedHashSet<>();
+        congregacionRepository.findAll().stream()
+                .filter(this::esCategoriaCompartida)
+                .map(Congregacion::getId)
+                .forEach(congregationIds::add);
+        return congregationIds;
+    }
+
+    private boolean puedeVerGasto(Gasto gasto, Usuario user, Authentication authentication) {
+        if (hasRole(authentication, "solicitante")) {
+            return gasto.getUsuario() != null && gasto.getUsuario().getId().equals(user.getId());
+        }
+        Long gastoCongregacionId = gasto.getCongregacion() == null ? null : gasto.getCongregacion().getId();
+        return gastoCongregacionId != null &&
+                getVisibleCongregationIds(user, authentication).contains(gastoCongregacionId);
+    }
+
+    private boolean esCongregacionPermitidaParaSolicitar(Congregacion congregation, Usuario user) {
+        if (congregation == null || congregation.getId() == null || user.getCongregacion() == null) {
+            return false;
+        }
+        return congregation.getId().equals(user.getCongregacion().getId()) || esCategoriaCompartida(congregation);
+    }
+
+    private boolean esCategoriaCompartida(Congregacion congregation) {
+        String normalizedName = Normalizer.normalize(
+                        congregation.getNombre() == null ? "" : congregation.getNombre(),
+                        Normalizer.Form.NFD
+                )
+                .replaceAll("\\p{M}", "")
+                .replaceAll("[^a-zA-Z0-9]", "")
+                .toLowerCase(java.util.Locale.ROOT);
+        return normalizedName.equals("todaslascongregaciones");
     }
 }

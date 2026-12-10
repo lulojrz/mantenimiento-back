@@ -3,6 +3,7 @@ package com.mantenimiento.controller;
 import com.mantenimiento.DTO.UsuarioDTO;
 import com.mantenimiento.model.Congregacion;
 import com.mantenimiento.model.Usuario;
+import com.mantenimiento.model.enums.RolUsuario;
 import com.mantenimiento.repository.CongregacionRepository;
 import com.mantenimiento.repository.UsuarioRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -55,11 +56,11 @@ public class UsuarioController {
         usuario.setApellido(dto.getApellido());
         usuario.setEmail(dto.getEmail());
         usuario.setPasswordHash(passwordEncoder.encode(dto.getPassword()));
-        usuario.setRol(dto.getRol());
+        usuario.setRol(RolUsuario.solicitante);
         usuario.setCongregacion(congregacion);
         usuario.setTelefono(dto.getTelefono());
         usuario.setAliasHabitual(dto.getAliasHabitual());
-        usuario.setActivo(dto.getActivo() != null ? dto.getActivo() : true);
+        usuario.setActivo(false);
 
         return ResponseEntity.ok(usuarioRepository.save(usuario));
     }

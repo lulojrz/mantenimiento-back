@@ -37,7 +37,7 @@ public class Gasto {
     @Column(name = "tipo_beneficiario", nullable = false)
     private TipoBeneficiario tipoBeneficiario = TipoBeneficiario.usuario_interno;
 
-    // Usuario que solicita el reembolso (si es interno)
+    // Usuario que registra la solicitud; también es el beneficiario cuando el tipo es interno
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "usuario_id")
     @JsonIgnoreProperties({"hibernateLazyInitializer", "handler", "passwordHash"})

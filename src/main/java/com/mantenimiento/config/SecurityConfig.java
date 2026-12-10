@@ -37,12 +37,14 @@ public class SecurityConfig {
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        // 1. Preflight CORS, rutas públicas (Login, registro inicial y listado de congregaciones)
+                        // 1. Preflight CORS, rutas públicas (Login, registro inicial y catálogo de congregaciones)
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                        .requestMatchers("/api/auth/**", "/error", "/api/usuarios/crear", "/api/congregaciones").permitAll()
+                        .requestMatchers("/api/auth/**", "/error", "/api/usuarios/crear").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/congregaciones").permitAll()
 
                         // 2. Gestión de Usuarios: Solo administrador del salón
                         .requestMatchers("/api/usuarios/**").hasRole("administrador_salon")
+                        .requestMatchers(HttpMethod.POST, "/api/congregaciones").hasRole("administrador_salon")
 
                         // 3. Aprobar, Rechazar y Pagar gastos: Exclusivo de administrador_salon
                         .requestMatchers(HttpMethod.PATCH, "/api/gastos/*/aprobar", "/api/gastos/*/rechazar", "/api/gastos/*/pagar")
@@ -61,7 +63,6 @@ public class SecurityConfig {
 
         return http.build();
     }
-
     // Configuración global de CORS para permitir peticiones desde React
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
