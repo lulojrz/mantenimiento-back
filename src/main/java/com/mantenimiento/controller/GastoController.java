@@ -46,7 +46,6 @@ import java.util.Set;
 
 @RestController
 @RequestMapping("/api/gastos")
-@CrossOrigin(origins = "*")
 public class GastoController {
 
     @Autowired
