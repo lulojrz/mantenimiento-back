@@ -42,7 +42,7 @@ public class UsuarioController {
         return usuarioRepository.buscarPaginado(
                 activo,
                 search,
-                PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "id"))
+                PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.ASC, "id"))
         );
     }
 
