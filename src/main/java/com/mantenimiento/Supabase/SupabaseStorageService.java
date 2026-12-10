@@ -20,13 +20,13 @@ import java.util.UUID;
 @Service
 public class SupabaseStorageService {
 
-    @Value("${supabase.url}")
+    @Value("${SUPABASE_URL}")
     private String supabaseUrl;
 
-    @Value("${supabase.key}")
+    @Value("${SUPABASE_SERVICE_KEY}")
     private String supabaseKey;
 
-    @Value("${supabase.bucket}")
+    @Value("${SUPABASE_BUCKET}")
     private String bucket;
 
     private final RestClient restClient = RestClient.create();
