@@ -123,14 +123,19 @@ public class GastoController {
     public ResponseEntity<?> obtenerEstadisticas(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fechaDesde,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fechaHasta,
+            @RequestParam(required = false) Long congregacionId,
             Authentication authentication) {
         if (hasRole(authentication, "solicitante")) {
             return ResponseEntity.status(403).body(Map.of("mensaje", "No tienes permiso para consultar estas estadísticas."));
         }
         Usuario user = getAuthenticatedUser(authentication);
-        Set<Long> visibleIds = hasRole(authentication, "solicitante")
-                ? getOwnAndSharedCongregationIds(user)
-                : getVisibleCongregationIds(user, authentication);
+        Set<Long> visibleIds = getVisibleCongregationIds(user, authentication);
+        if (congregacionId != null) {
+            if (!visibleIds.contains(congregacionId)) {
+                return ResponseEntity.status(403).body(Map.of("mensaje", "No tienes permiso para consultar esta congregación."));
+            }
+            visibleIds = Set.of(congregacionId);
+        }
         if (visibleIds.isEmpty()) {
             return ResponseEntity.ok(Map.of("totalGastos", 0, "totalMonto", BigDecimal.ZERO,
                     "estados", List.of(), "meses", List.of()));

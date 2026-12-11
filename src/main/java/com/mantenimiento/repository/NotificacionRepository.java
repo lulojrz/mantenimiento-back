@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Optional;
 
 public interface NotificacionRepository extends JpaRepository<Notificacion, Long> {
-    List<Notificacion> findTop10ByUsuarioIdOrderByCreadoEnDescIdDesc(Long usuarioId);
+    List<Notificacion> findTop10ByUsuarioIdAndLeidaFalseOrderByCreadoEnDescIdDesc(Long usuarioId);
     long countByUsuarioIdAndLeidaFalse(Long usuarioId);
     Optional<Notificacion> findByIdAndUsuarioId(Long id, Long usuarioId);
 

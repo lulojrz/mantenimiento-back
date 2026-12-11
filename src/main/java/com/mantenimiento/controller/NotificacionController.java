@@ -24,7 +24,7 @@ public class NotificacionController {
     @GetMapping
     public ResponseEntity<?> listar(Authentication authentication) {
         Long userId = (Long) authentication.getCredentials();
-        List<Notificacion> notifications = notificacionRepository.findTop10ByUsuarioIdOrderByCreadoEnDescIdDesc(userId);
+        List<Notificacion> notifications = notificacionRepository.findTop10ByUsuarioIdAndLeidaFalseOrderByCreadoEnDescIdDesc(userId);
         long unreadCount = notificacionRepository.countByUsuarioIdAndLeidaFalse(userId);
         return ResponseEntity.ok(Map.of("notificaciones", notifications, "noLeidas", unreadCount));
     }
