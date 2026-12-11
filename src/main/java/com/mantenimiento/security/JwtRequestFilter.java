@@ -51,14 +51,15 @@ public class JwtRequestFilter extends OncePerRequestFilter {
             if (jwtUtil.validateToken(jwt, email)) {
                 Long userId = jwtUtil.extractUserId(jwt);
                 String tokenRole = jwtUtil.extractRol(jwt);
+                int tokenVersion = jwtUtil.extractTokenVersion(jwt);
                 Usuario user = userId == null ? null : usuarioRepository.findById(userId).orElse(null);
 
                 if (user != null
                         && Boolean.TRUE.equals(user.getActivo())
                         && user.getEmail().equalsIgnoreCase(email)
                         && user.getRol() != null
-                        && user.getRol().name().equals(tokenRole)) {
-                    // Use the current database role only after confirming the JWT role is still current.
+                        && user.getRol().name().equals(tokenRole)
+                        && user.getTokenVersion() == tokenVersion) {
                     SimpleGrantedAuthority authority = new SimpleGrantedAuthority("ROLE_" + user.getRol().name());
                     UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
                             user.getEmail(),

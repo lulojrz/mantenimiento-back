@@ -35,6 +35,7 @@ public class JwtUtil {
         claims.put("id", usuario.getId());
         claims.put("rol", usuario.getRol().name());
         claims.put("congregacionId", usuario.getCongregacion().getId());
+        claims.put("tokenVersion", usuario.getTokenVersion());
 
         return Jwts.builder()
                 .claims(claims)
@@ -58,6 +59,11 @@ public class JwtUtil {
     // Extrae el ID del usuario guardado en el token
     public Long extractUserId(String token) {
         return extractAllClaims(token).get("id", Long.class);
+    }
+
+    public int extractTokenVersion(String token) {
+        Object version = extractAllClaims(token).get("tokenVersion");
+        return version instanceof Number number ? number.intValue() : 0;
     }
 
     // Verifica que el token no haya expirado y tenga firma válida

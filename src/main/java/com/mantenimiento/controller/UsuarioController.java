@@ -111,6 +111,7 @@ public class UsuarioController {
             // Actualiza la contraseña solo si se envía explícitamente
             if (usuarioDetails.getPasswordHash() != null && !usuarioDetails.getPasswordHash().isEmpty()) {
                 usuario.setPasswordHash(passwordEncoder.encode(usuarioDetails.getPasswordHash()));
+                usuario.setTokenVersion(usuario.getTokenVersion() + 1);
             }
 
             return ResponseEntity.ok(usuarioRepository.save(usuario));

@@ -15,7 +15,7 @@ import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "notificaciones", indexes = {
-        @Index(name = "idx_notificaciones_usuario_fecha", columnList = "usuario_id, creado_en")
+        @Index(name = "idx_notif_usuario_leida_fecha", columnList = "usuario_id, leida, creado_en")
 })
 @Getter
 @Setter

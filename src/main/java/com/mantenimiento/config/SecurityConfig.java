@@ -39,6 +39,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // 1. Preflight CORS, rutas públicas (Login, registro inicial y catálogo de congregaciones)
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        .requestMatchers(HttpMethod.PATCH, "/api/auth/change-password").authenticated()
                         .requestMatchers("/api/auth/**", "/error", "/api/usuarios/crear").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/congregaciones").permitAll()
 

@@ -12,7 +12,9 @@ import org.jspecify.annotations.Nullable;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "usuarios")
+@Table(name = "usuarios", indexes = {
+        @Index(name = "idx_usuarios_activo_id", columnList = "activo, id")
+})
 @Getter
 @Setter
 @NoArgsConstructor
@@ -52,6 +54,10 @@ public class Usuario {
 
     @Column(nullable = false)
     private Boolean activo = true;
+
+    @JsonIgnore
+    @Column(name = "token_version", nullable = false)
+    private int tokenVersion;
 
     @Column(name = "creado_en", insertable = false, updatable = false)
     private LocalDateTime creadoEn;
